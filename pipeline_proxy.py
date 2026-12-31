@@ -1,11 +1,13 @@
-import ast, hashlib, json, os, re, time, urllib.request
+import ast, hashlib, json, os, re, threading, time, urllib.error, urllib.request
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Any, Tuple
 
 UPSTREAM_BASE = os.environ.get("OLLAMA_UPSTREAM", "http://127.0.0.1:11434")
 DEFAULT_SPEC = os.environ.get("BANDPASS_ROOT_SPEC", "INVARIANT: pure_safe=true; boundary_leak=forbidden; deterministic=1")
-STATS = {"passed": 0, "blocked_hop0": 0, "blocked_post": 0}
+STATS = {"passed": 0, "blocked_hop0": 0, "blocked_post": 0, "upstream_502": 0}
+STATS_LOCK = threading.Lock()
+AUDIT_PATH = os.environ.get("HOPPER_AUDIT_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "audit.jsonl"))
 
 class AnchorDriftError(Exception):
     pass
@@ -122,28 +124,50 @@ def filter_request(payload: Dict[str, Any], root_spec: str = DEFAULT_SPEC) -> Tu
     headers = {"X-Bandpass-Anchor": sealed["anchor"], "X-Handoff-Seal": sealed["seal_sha256"][:16], "X-Pipeline-Us": str(sealed["elapsed_us"])}
     return out, headers
 
+def record_verdict(stat_key: str, verdict: str, path: str, detail: str = "", anchor: str = "") -> None:
+    with STATS_LOCK:
+        STATS[stat_key] = STATS.get(stat_key, 0) + 1
+        entry = {"ts": round(time.time(), 3), "verdict": verdict, "path": path, "anchor": anchor, "detail": detail[:160]}
+        with open(AUDIT_PATH, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
+
+class UpstreamOfflineError(Exception):
+    pass
+
+def upstream_fetch(req: urllib.request.Request, timeout: int) -> Tuple[bytes, str]:
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read(), resp.headers.get("Content-Type", "application/json")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise UpstreamOfflineError(f"Upstream unreachable: {exc}") from exc
+
 class PipelineProxyHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         return
 
+    def send_json(self, code: int, payload: bytes, extra: Dict[str, str] = None, ctype: str = "application/json") -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(payload)))
+        if extra:
+            for k, v in extra.items():
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(payload)
+
     def do_GET(self) -> None:
         if self.path == "/health":
-            body = json.dumps({"status": "ok", "stats": STATS}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            with STATS_LOCK:
+                snap = dict(STATS)
+            self.send_json(200, json.dumps({"status": "ok", "stats": snap}).encode("utf-8"))
             return
         req = urllib.request.Request(UPSTREAM_BASE + self.path, method="GET")
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            body = resp.read()
-            ctype = resp.headers.get("Content-Type", "application/json")
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            body, ctype = upstream_fetch(req, timeout=30)
+            self.send_json(200, body, ctype=ctype)
+        except UpstreamOfflineError as exc:
+            record_verdict("upstream_502", "UPSTREAM_502", self.path, str(exc))
+            self.send_json(502, json.dumps({"error": str(exc), "upstream_offline": True}).encode("utf-8"))
 
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
@@ -155,44 +179,28 @@ class PipelineProxyHandler(BaseHTTPRequestHandler):
             filtered, hdrs = filter_request(data, root_spec=spec)
             filtered["stream"] = False
         except (BoundaryLeakError, AnchorDriftError) as exc:
-            STATS["blocked_hop0"] += 1
-            err = json.dumps({"error": str(exc), "blocked_at_hop_0": True}).encode("utf-8")
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(err)))
-            self.end_headers()
-            self.wfile.write(err)
+            record_verdict("blocked_hop0", "BLOCKED_HOP0", self.path, str(exc))
+            self.send_json(400, json.dumps({"error": str(exc), "blocked_at_hop_0": True}).encode("utf-8"))
             return
         req = urllib.request.Request(UPSTREAM_BASE + self.path, data=json.dumps(filtered).encode("utf-8"), headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=180) as resp:
-            body = resp.read()
+        try:
+            body, _ = upstream_fetch(req, timeout=180)
+        except UpstreamOfflineError as exc:
+            record_verdict("upstream_502", "UPSTREAM_502", self.path, str(exc), hdrs["X-Bandpass-Anchor"])
+            self.send_json(502, json.dumps({"error": str(exc), "upstream_offline": True}).encode("utf-8"))
+            return
         try:
             parsed = json.loads(body.decode("utf-8"))
             reply_text = parsed.get("response") or parsed.get("message", {}).get("content", "")
             UnifiedHopperBandpass(root_spec=spec).check_boundaries(str(reply_text))
         except BoundaryLeakError as exc:
-            STATS["blocked_post"] += 1
-            err = json.dumps({"error": str(exc), "blocked_post_inference": True}).encode("utf-8")
-            self.send_response(422)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(err)))
-            self.end_headers()
-            self.wfile.write(err)
+            record_verdict("blocked_post", "BLOCKED_POST", self.path, str(exc), hdrs["X-Bandpass-Anchor"])
+            self.send_json(422, json.dumps({"error": str(exc), "blocked_post_inference": True}).encode("utf-8"))
             return
-        STATS["passed"] += 1
-        if wants_stream:
-            out_bytes = (json.dumps(parsed, separators=(",", ":")) + "\n").encode("utf-8")
-            ctype = "application/x-ndjson"
-        else:
-            out_bytes = body
-            ctype = "application/json"
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(out_bytes)))
-        for k, v in hdrs.items():
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(out_bytes)
+        record_verdict("passed", "PASSED", self.path, "ok", hdrs["X-Bandpass-Anchor"])
+        out_bytes = (json.dumps(parsed, separators=(",", ":")) + "\n").encode("utf-8") if wants_stream else body
+        ctype = "application/x-ndjson" if wants_stream else "application/json"
+        self.send_json(200, out_bytes, extra=hdrs, ctype=ctype)
 
 def serve(host: str = "127.0.0.1", port: int = 11435) -> None:
     srv = ThreadingHTTPServer((host, port), PipelineProxyHandler)

@@ -46,5 +46,45 @@ class TestUnifiedPipeline(unittest.TestCase):
         pure = "```python\ndef safe_add(a: int, b: int) -> int:\n    return a + b\n```"
         UnifiedHopperBandpass(DEFAULT_SPEC).check_boundaries(pure)
 
+    def test_09_audit_jsonl_verdict_logging(self):
+        import json, os, tempfile, pipeline_proxy
+        with tempfile.TemporaryDirectory() as td:
+            ap = os.path.join(td, "audit.jsonl")
+            old_ap = pipeline_proxy.AUDIT_PATH
+            pipeline_proxy.AUDIT_PATH = ap
+            try:
+                pipeline_proxy.record_verdict("blocked_hop0", "BLOCKED_HOP0", "/api/generate", "test leak", "abcd1234")
+                with open(ap, "r", encoding="utf-8") as fh:
+                    rows = [json.loads(line) for line in fh if line.strip()]
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["verdict"], "BLOCKED_HOP0")
+                self.assertEqual(rows[0]["anchor"], "abcd1234")
+            finally:
+                pipeline_proxy.AUDIT_PATH = old_ap
+
+    def test_10_http_502_offline_upstream_resilience(self):
+        import json, os, tempfile, threading, urllib.error, urllib.request, pipeline_proxy
+        from http.server import ThreadingHTTPServer
+        with tempfile.TemporaryDirectory() as td:
+            ap = os.path.join(td, "audit.jsonl")
+            old_ap, old_up = pipeline_proxy.AUDIT_PATH, pipeline_proxy.UPSTREAM_BASE
+            pipeline_proxy.AUDIT_PATH = ap
+            pipeline_proxy.UPSTREAM_BASE = "http://127.0.0.1:1"
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), pipeline_proxy.PipelineProxyHandler)
+            port = srv.server_address[1]
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/api/generate", data=b"{\"model\":\"qwen2.5-coder:7b\",\"prompt\":\"hi\"}", headers={"Content-Type": "application/json"})
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=5)
+                self.assertEqual(ctx.exception.code, 502)
+                body = json.loads(ctx.exception.read().decode("utf-8"))
+                self.assertTrue(body.get("upstream_offline"))
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                pipeline_proxy.AUDIT_PATH, pipeline_proxy.UPSTREAM_BASE = old_ap, old_up
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
