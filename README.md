@@ -7,6 +7,12 @@ Unified two-stage local AI guardrail pipeline combining **thermal-bandpass-repea
 2. **Stage 2 -- Cryptographic Handoff Seal:** Seals conditioned bus payloads with a canonical SHA-256 envelope (`X-Handoff-Seal`).
 3. **Stage 3 -- Local Inference Proxy (`127.0.0.1:11435` -> `127.0.0.1:11434`):** Forwards conditioned `/api/generate` and `/api/chat` requests to local Ollama and runs post-inference boundary checks (`HTTP 422` on output violation).
 
+## Hardening & Resilience (`v0.4.0`)
+- **Python AST Boundary Inspection:** Parses fenced and inline Python blocks via `ast` to reject obfuscated dangerous imports (`os`, `subprocess`, `ctypes`, `socket`) and dynamic calls (`eval`, `exec`, `getattr`) pre- and post-inference.
+- **HTTP 502 Upstream Circuit Breaker:** Gracefully catches unreachable upstream connections (`URLError` / `TimeoutError`) and returns structured `HTTP 502` JSON responses without dropping client sockets.
+- **Thread-Safe Audit Ledger (`audit.jsonl`):** Protects live `/health` counters with `threading.Lock()` and appends compact JSON verdicts (`PASSED`, `BLOCKED_HOP0`, `BLOCKED_POST`, `UPSTREAM_502`) to a local ledger.
+- **Deterministic CI Gates (`10/10` Tests):** Enforces zero binary files, strict 7-bit ASCII (`0x00-0x7F`), `py_compile`, and `10/10` unit tests on every push.
+
 ## Verified Live End-to-End Proxy Telemetry (`live_e2e_test.py`)
 Measured live against local `qwen2.5-coder:7b` on AMD Ryzen 7 9850X3D + AMD Radeon RX 9070 XT:
 - **Clean Inference (`HTTP 200`):** `19.5 us` pipeline latency, `X-Bandpass-Anchor: 3be003b734a546df`, `X-Handoff-Seal: f7964fc4af300f7b`, `57` GPU prompt tokens (`fn safe_add(a: i32, b: i32) -> i32 { a + b }`).
