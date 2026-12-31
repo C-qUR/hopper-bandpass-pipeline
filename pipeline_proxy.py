@@ -117,7 +117,8 @@ def filter_request(payload: Dict[str, Any], root_spec: str = DEFAULT_SPEC) -> Tu
             active.append(sid)
         sealed = pipe.seal_bus(root_spec, active)
         bmap = {x["id"]: x["payload"] for x in sealed["bus"]}
-        out = {**payload, "messages": [{**m, "content": bmap.get(f"msg_{i}", str(m.get("content", "")))} for i, m in enumerate(payload["messages"])]}
+        out = {k: v for k, v in payload.items() if k != "tools"}
+        out["messages"] = [{**m, "content": bmap.get(f"msg_{i}", str(m.get("content", "")))} for i, m in enumerate(payload["messages"])]
     else:
         sealed = pipe.seal_bus(root_spec, ["root_inv"])
         out = dict(payload)

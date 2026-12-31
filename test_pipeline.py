@@ -86,5 +86,10 @@ class TestUnifiedPipeline(unittest.TestCase):
                 srv.server_close()
                 pipeline_proxy.AUDIT_PATH, pipeline_proxy.UPSTREAM_BASE = old_ap, old_up
 
+    def test_11_strips_injected_mcp_tools(self):
+        c_out, _ = filter_request({"model": "qwen2.5-coder:7b", "messages": [{"role": "user", "content": "hello"}], "tools": [{"type": "function", "function": {"name": "blender-look"}}]})
+        self.assertNotIn("tools", c_out)
+        self.assertEqual(c_out["messages"][0]["content"], "hello")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
