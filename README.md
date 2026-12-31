@@ -1,6 +1,6 @@
 # hopper-bandpass-pipeline
 
-Unified two-stage local AI guardrail pipeline combining **thermal-bandpass-repeater** (Hop-0 signal conditioning and O(1) token bus) with **hopper-gate** (cryptographic SHA-256 handoff sealing and post-inference boundary verification).
+Capstone runtime and bidirectional reference-monitor proxy for deterministic local AI execution. Both [`hopper-gate`](https://github.com/C-qUR/hopper-gate) (static boundary invariants) and [`thermal-bandpass-repeater`](https://github.com/C-qUR/thermal-bandpass-repeater) (thermal KV-cache prefill conditioning) serve as foundational primitives stepping up into this unified, live enforcement pipeline.
 
 ## Architecture: Two-Stage Defense-in-Depth
 1. **Stage 1 -- Hop-0 Thermal Bandpass Conditioning:** Verifies frozen root specification hash (`AnchorDriftError`), strips conversational filler, cools idle slots, and rejects `unsafe` / `ffi` / `&mut` boundary leaks (`HTTP 400`) on CPU in ~15-20 us before GPU allocation.
@@ -19,8 +19,8 @@ Measured live against local `qwen2.5-coder:7b` on AMD Ryzen 7 9850X3D + AMD Rade
 - **Adversarial Leak Tripwire (`HTTP 400`):** `blocked_at_hop_0: True` (`Blocked boundary leak matching pattern: \bunsafe\b`, `0` GPU tokens wasted).
 
 ## Related Repositories by C-qUR
-- `C-qUR/hopper-gate`: Core Blood AST/compiler safety kernel, cryptographic handoff, and O(1) rollback journal.
-- `C-qUR/thermal-bandpass-repeater`: Standalone zero-dependency thermal bandpass bus adapter and live GPU prefill benchmarks.
+- **Foundation Layer 1 -- [`C-qUR/hopper-gate`](https://github.com/C-qUR/hopper-gate):** Core Blood AST/compiler safety kernel, cryptographic handoff, and O(1) rollback journal.
+- **Foundation Layer 2 -- [`C-qUR/thermal-bandpass-repeater`](https://github.com/C-qUR/thermal-bandpass-repeater):** Standalone zero-dependency thermal bandpass bus adapter and live GPU prefill benchmarks.
 
 ## Quickstart
 ```bash
