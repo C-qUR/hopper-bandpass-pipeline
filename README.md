@@ -2,6 +2,12 @@
 
 Capstone runtime and bidirectional reference-monitor proxy for deterministic local AI execution. Both [`hopper-gate`](https://github.com/C-qUR/hopper-gate) (static boundary invariants) and [`thermal-bandpass-repeater`](https://github.com/C-qUR/thermal-bandpass-repeater) (thermal KV-cache prefill conditioning) serve as foundational primitives stepping up into this unified, live enforcement pipeline.
 
+## In Plain Terms: A Deterministic Firewall and Signal Filter for Local AI
+Standard AI models are probabilistic: they guess the next word and can drift off-topic, leak unsafe code, or waste GPU memory on repetitive chatter. Instead of asking another AI to police the first one, this capstone pipeline wraps local models in strict, deterministic engineering rules:
+- **Armored Security Checkpoint:** Inspects every prompt going in and every response coming out, blocking dangerous system commands and obfuscated code before it ever reaches your client.
+- **Signal Filter for Speed:** Strips conversational noise and keeps only high-priority context active so the local model responds faster with less GPU effort.
+- **Fault-Tolerant Flight Recorder:** Returns clean HTTP 502 error handling if the local AI engine goes offline and logs every security verdict with a cryptographic seal.
+
 ## Architecture: Two-Stage Defense-in-Depth
 1. **Stage 1 -- Hop-0 Thermal Bandpass Conditioning:** Verifies frozen root specification hash (`AnchorDriftError`), strips conversational filler, cools idle slots, and rejects `unsafe` / `ffi` / `&mut` boundary leaks (`HTTP 400`) on CPU in ~15-20 us before GPU allocation.
 2. **Stage 2 -- Cryptographic Handoff Seal:** Seals conditioned bus payloads with a canonical SHA-256 envelope (`X-Handoff-Seal`).
