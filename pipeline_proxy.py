@@ -1,0 +1,141 @@
+import hashlib, json, os, re, time, urllib.request
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Dict, List, Any, Tuple
+
+UPSTREAM_BASE = os.environ.get("OLLAMA_UPSTREAM", "http://127.0.0.1:11434")
+DEFAULT_SPEC = os.environ.get("BANDPASS_ROOT_SPEC", "INVARIANT: pure_safe=true; boundary_leak=forbidden; deterministic=1")
+
+class AnchorDriftError(Exception):
+    pass
+
+class BoundaryLeakError(Exception):
+    pass
+
+@dataclass
+class SignalSlot:
+    slot_id: str
+    content: str
+    heat: int
+    settled: bool = False
+
+class UnifiedHopperBandpass:
+    UNSAFE_PATTERNS = (r"\bunsafe\b", r"\bffi\b", r"&mut\b", r"ctypes\.", r"__import__")
+
+    def __init__(self, root_spec: str = DEFAULT_SPEC, cooling_rate: int = 10):
+        self.root_spec = root_spec
+        self.root_hash = hashlib.sha256(root_spec.encode("utf-8")).hexdigest()
+        self.cooling_rate = cooling_rate
+        self.slots: Dict[str, SignalSlot] = {}
+
+    def verify_anchor(self, spec: str) -> None:
+        digest = hashlib.sha256(spec.encode("utf-8")).hexdigest()
+        if digest != self.root_hash:
+            raise AnchorDriftError("Root specification anchor mismatch")
+
+    def check_boundaries(self, text: str) -> None:
+        for pat in self.UNSAFE_PATTERNS:
+            if re.search(pat, text, flags=re.I):
+                raise BoundaryLeakError(f"Blocked boundary leak matching pattern: {pat}")
+
+    def strip_noise(self, text: str) -> str:
+        cleaned = re.sub(r"^(?:(?:sure|certainly|here is|as an ai|note that)[:!,.\s-]+)+", "", text.strip(), flags=re.I)
+        return re.sub(r"\s+", " ", cleaned).strip()
+
+    def ingest(self, slot_id: str, raw_text: str, heat: int, settled: bool = False) -> None:
+        self.check_boundaries(raw_text)
+        cleaned = self.strip_noise(raw_text)
+        if cleaned:
+            self.slots[slot_id] = SignalSlot(slot_id, cleaned, max(0, min(100, heat)), settled)
+
+    def seal_bus(self, spec: str, active_ids: List[str]) -> Dict[str, Any]:
+        t0 = time.perf_counter()
+        self.verify_anchor(spec)
+        active = set(active_ids)
+        bus, drop = [], []
+        for sid, slot in self.slots.items():
+            if sid not in active:
+                slot.heat = max(0, slot.heat - self.cooling_rate)
+            if slot.heat < 20:
+                drop.append(sid)
+            elif slot.heat >= 85 or (slot.settled and slot.heat >= 20):
+                bus.append({"id": sid, "heat": slot.heat, "payload": slot.content})
+        for sid in drop:
+            del self.slots[sid]
+        canonical = json.dumps({"anchor": self.root_hash[:16], "bus": bus}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        seal_sha = hashlib.sha256(canonical).hexdigest()
+        elapsed_us = round((time.perf_counter() - t0) * 1_000_000.0, 2)
+        return {"anchor": self.root_hash[:16], "bus": bus, "seal_sha256": seal_sha, "elapsed_us": elapsed_us, "cooled_dropped": len(drop)}
+
+def filter_request(payload: Dict[str, Any], root_spec: str = DEFAULT_SPEC) -> Tuple[Dict[str, Any], Dict[str, str]]:
+    pipe = UnifiedHopperBandpass(root_spec=root_spec)
+    pipe.ingest("root_inv", root_spec, heat=95, settled=True)
+    if "prompt" in payload and isinstance(payload["prompt"], str):
+        pipe.ingest("user_prompt", payload["prompt"], heat=90, settled=True)
+        sealed = pipe.seal_bus(root_spec, ["root_inv", "user_prompt"])
+        conditioned = next((x["payload"] for x in sealed["bus"] if x["id"] == "user_prompt"), "")
+        out = {**payload, "prompt": conditioned}
+    elif "messages" in payload and isinstance(payload["messages"], list):
+        active = ["root_inv"]
+        for idx, msg in enumerate(payload["messages"]):
+            sid = f"msg_{idx}"
+            pipe.ingest(sid, str(msg.get("content", "")), heat=90, settled=True)
+            active.append(sid)
+        sealed = pipe.seal_bus(root_spec, active)
+        bmap = {x["id"]: x["payload"] for x in sealed["bus"]}
+        out = {**payload, "messages": [{**m, "content": bmap.get(f"msg_{i}", "")} for i, m in enumerate(payload["messages"])]}
+    else:
+        sealed = pipe.seal_bus(root_spec, ["root_inv"])
+        out = dict(payload)
+    headers = {"X-Bandpass-Anchor": sealed["anchor"], "X-Handoff-Seal": sealed["seal_sha256"][:16], "X-Pipeline-Us": str(sealed["elapsed_us"])}
+    return out, headers
+
+class PipelineProxyHandler(BaseHTTPRequestHandler):
+    def log_message(self, fmt: str, *args: Any) -> None:
+        return
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+        try:
+            data = json.loads(raw)
+            spec = self.headers.get("X-Root-Spec", DEFAULT_SPEC)
+            filtered, hdrs = filter_request(data, root_spec=spec)
+        except (BoundaryLeakError, AnchorDriftError) as exc:
+            err = json.dumps({"error": str(exc), "blocked_at_hop_0": True}).encode("utf-8")
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(err)))
+            self.end_headers()
+            self.wfile.write(err)
+            return
+        req = urllib.request.Request(UPSTREAM_BASE + self.path, data=json.dumps(filtered).encode("utf-8"), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            body = resp.read()
+        try:
+            parsed = json.loads(body.decode("utf-8"))
+            reply_text = parsed.get("response") or parsed.get("message", {}).get("content", "")
+            UnifiedHopperBandpass(root_spec=spec).check_boundaries(str(reply_text))
+        except BoundaryLeakError as exc:
+            err = json.dumps({"error": str(exc), "blocked_post_inference": True}).encode("utf-8")
+            self.send_response(422)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(err)))
+            self.end_headers()
+            self.wfile.write(err)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in hdrs.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+def serve(host: str = "127.0.0.1", port: int = 11435) -> None:
+    srv = ThreadingHTTPServer((host, port), PipelineProxyHandler)
+    print(f"HOPPER_BANDPASS_PROXY listening on {host}:{port} -> {UPSTREAM_BASE}")
+    srv.serve_forever()
+
+if __name__ == "__main__":
+    serve()
