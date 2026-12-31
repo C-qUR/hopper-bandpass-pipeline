@@ -94,6 +94,17 @@ class PipelineProxyHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         return
 
+    def do_GET(self) -> None:
+        req = urllib.request.Request(UPSTREAM_BASE + self.path, method="GET")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = resp.read()
+            ctype = resp.headers.get("Content-Type", "application/json")
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"

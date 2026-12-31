@@ -31,5 +31,9 @@ class TestUnifiedPipeline(unittest.TestCase):
         out = p.seal_bus(DEFAULT_SPEC, [])
         self.assertEqual(out["cooled_dropped"], 1)
 
+    def test_06_proxy_has_get_handler(self):
+        from pipeline_proxy import PipelineProxyHandler
+        self.assertTrue(hasattr(PipelineProxyHandler, "do_GET"))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
