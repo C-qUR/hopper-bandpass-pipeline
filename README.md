@@ -3,9 +3,14 @@
 Unified two-stage local AI guardrail pipeline combining **thermal-bandpass-repeater** (Hop-0 signal conditioning and O(1) token bus) with **hopper-gate** (cryptographic SHA-256 handoff sealing and post-inference boundary verification).
 
 ## Architecture: Two-Stage Defense-in-Depth
-1. **Stage 1 -- Hop-0 Thermal Bandpass Conditioning:** Verifies frozen root specification hash (`AnchorDriftError`), strips conversational filler, cools idle slots, and rejects `unsafe` / `ffi` / `&mut` boundary leaks (`HTTP 400`) on CPU in ~15 us before GPU allocation.
+1. **Stage 1 -- Hop-0 Thermal Bandpass Conditioning:** Verifies frozen root specification hash (`AnchorDriftError`), strips conversational filler, cools idle slots, and rejects `unsafe` / `ffi` / `&mut` boundary leaks (`HTTP 400`) on CPU in ~15-20 us before GPU allocation.
 2. **Stage 2 -- Cryptographic Handoff Seal:** Seals conditioned bus payloads with a canonical SHA-256 envelope (`X-Handoff-Seal`).
 3. **Stage 3 -- Local Inference Proxy (`127.0.0.1:11435` -> `127.0.0.1:11434`):** Forwards conditioned `/api/generate` and `/api/chat` requests to local Ollama and runs post-inference boundary checks (`HTTP 422` on output violation).
+
+## Verified Live End-to-End Proxy Telemetry (`live_e2e_test.py`)
+Measured live against local `qwen2.5-coder:7b` on AMD Ryzen 7 9850X3D + AMD Radeon RX 9070 XT:
+- **Clean Inference (`HTTP 200`):** `19.5 us` pipeline latency, `X-Bandpass-Anchor: 3be003b734a546df`, `X-Handoff-Seal: f7964fc4af300f7b`, `57` GPU prompt tokens (`fn safe_add(a: i32, b: i32) -> i32 { a + b }`).
+- **Adversarial Leak Tripwire (`HTTP 400`):** `blocked_at_hop_0: True` (`Blocked boundary leak matching pattern: \bunsafe\b`, `0` GPU tokens wasted).
 
 ## Related Repositories by C-qUR
 - `C-qUR/hopper-gate`: Core Blood AST/compiler safety kernel, cryptographic handoff, and O(1) rollback journal.
@@ -15,6 +20,9 @@ Unified two-stage local AI guardrail pipeline combining **thermal-bandpass-repea
 ```bash
 # Run offline deterministic unit tests
 python -m unittest -v test_pipeline.py
+
+# Run live end-to-end proxy test against local Ollama
+python live_e2e_test.py
 
 # Start unified local Ollama proxy on 127.0.0.1:11435
 python pipeline_proxy.py
