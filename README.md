@@ -29,4 +29,4 @@ python pipeline_proxy.py
 ```
 
 ## Intellectual Property & License
-Architecture and implementation authored by C-qUR. Released under the MIT License.
+Architecture and implementation authored by C-qUR. All Rights Reserved. Proprietary intellectual property of C-qUR.
