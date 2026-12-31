@@ -40,5 +40,9 @@ python live_e2e_test.py
 python pipeline_proxy.py
 ```
 
+
+## Verified Benchmarks & Proofs
+See [`BENCHMARKS.md`](BENCHMARKS.md) for live hardware telemetry (`4.02x` prompt token reduction, `60.66x` end-to-end latency speedup under MCP schema injection, and `54.5%` GPU KV-cache prefill reduction).
+
 ## Intellectual Property & License
 Architecture and implementation authored by C-qUR. All Rights Reserved. Proprietary intellectual property of C-qUR.
