@@ -42,7 +42,7 @@ Architecture claims in this repository are backed by systematic failure-mode tes
 | :--- | :--- | :--- | :--- |
 | **`hopper-gate`** *(AST & Policy Proxy)* | **Malformed / Nested Payload Bypass** -- Deeply nested or partially malformed JSON/AST tool calls risked slipping past surface checks or hanging the parser. | Enforced strict, fail-closed AST boundary parsing and payload schema validation on `127.0.0.1` ingress prior to upstream forwarding. | Rejected deterministically in `<5 ms` with zero GPU compute triggered. |
 | **`thermal-bandpass-repeater`** *(KV-Cache & Slot Control)* | **Cache-Eviction Race & VRAM Spillover** -- Rapid multi-turn prompts and oversized context bursts pushed allocations past the native VRAM envelope into slow system RAM. | Implemented deterministic slot eviction thresholds and bandpass context gating to clamp active KV-cache footprints inside native VRAM bounds. | Zero PCIe/system-RAM spillover across back-to-back high-context turns. |
-| **`hopper-bandpass-pipeline`** *(End-to-End Orchestration)* | **Loopback Port & Lifecycle Desync** -- Sequential handoffs between the reference monitor, repeater, and Ollama (`127.0.0.1:11434`) could desynchronize under abrupt client disconnects. | Added deterministic loopback health checks, strict localhost binding verification, and clean connection teardown across every local hop. | All 19/19 integration and fault-injection tests pass cleanly without orphaned listeners. |
+| **`hopper-bandpass-pipeline`** *(End-to-End Orchestration)* | **Loopback Port & Lifecycle Desync** -- Sequential handoffs between the reference monitor, repeater, and Ollama (`127.0.0.1:11434`) could desynchronize under abrupt client disconnects. | Added deterministic loopback health checks, strict localhost binding verification, and clean connection teardown across every local hop. | All 21/21 integration and fault-injection tests pass cleanly without orphaned listeners. |
 <!-- HOPPER-ARCH-END -->
 
 # hopper-bandpass-pipeline
@@ -54,6 +54,8 @@ Standard AI models are probabilistic: they guess the next word and can drift off
 - **Armored Security Checkpoint:** Inspects every prompt going in and every response coming out, blocking dangerous system commands and obfuscated code before it ever reaches your client.
 - **Signal Filter for Speed:** Strips conversational noise and keeps only high-priority context active so the local model responds faster with less GPU effort.
 - **Fault-Tolerant Flight Recorder:** Returns clean HTTP 502 error handling if the local AI engine goes offline and logs every security verdict with a cryptographic seal.
+
+- **Thermal MCP Passband:** Value-vs-temperature tool gating (`temp <= int(value * 3)`), `SignalSlot` tool schema/result decay, and recursive JSON `tool_calls` AST inspection.
 
 ## Architecture: Two-Stage Defense-in-Depth
 1. **Stage 1 -- Hop-0 Thermal Bandpass Conditioning:** Verifies frozen root specification hash (`AnchorDriftError`), strips conversational filler, cools idle slots, and rejects `unsafe` / `ffi` / `&mut` boundary leaks (`HTTP 400`) on CPU in ~15-20 us before GPU allocation.
