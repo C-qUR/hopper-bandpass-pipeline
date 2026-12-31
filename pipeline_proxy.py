@@ -1,4 +1,4 @@
-import hashlib, json, os, re, time, urllib.request
+import ast, hashlib, json, os, re, time, urllib.request
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Any, Tuple
@@ -34,10 +34,36 @@ class UnifiedHopperBandpass:
         if digest != self.root_hash:
             raise AnchorDriftError("Root specification anchor mismatch")
 
+    FORBIDDEN_MODULES = frozenset({"os", "sys", "subprocess", "shutil", "socket", "ctypes", "importlib", "pickle", "marshal"})
+    FORBIDDEN_CALLS = frozenset({"eval", "exec", "compile", "__import__", "getattr", "setattr", "delattr", "open"})
+
+    def check_python_ast(self, text: str) -> None:
+        blocks = re.findall(r"```(?:python|py)?\s*\n(.*?)```", text, flags=re.S | re.I)
+        for snippet in (blocks if blocks else [text]):
+            try:
+                tree = ast.parse(snippet)
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for a in node.names:
+                        m = a.name.split(".")[0]
+                        if m in self.FORBIDDEN_MODULES:
+                            raise BoundaryLeakError(f"AST blocked import: {m}")
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    m = node.module.split(".")[0]
+                    if m in self.FORBIDDEN_MODULES:
+                        raise BoundaryLeakError(f"AST blocked import-from: {m}")
+                elif isinstance(node, ast.Call):
+                    fn = node.func.id if isinstance(node.func, ast.Name) else (node.func.attr if isinstance(node.func, ast.Attribute) else None)
+                    if fn in self.FORBIDDEN_CALLS:
+                        raise BoundaryLeakError(f"AST blocked call: {fn}")
+
     def check_boundaries(self, text: str) -> None:
         for pat in self.UNSAFE_PATTERNS:
             if re.search(pat, text, flags=re.I):
                 raise BoundaryLeakError(f"Blocked boundary leak matching pattern: {pat}")
+        self.check_python_ast(text)
 
     def strip_noise(self, text: str) -> str:
         cleaned = re.sub(r"^(?:(?:sure|certainly|here is|as an ai|note that)[:!,.\s-]+)+", "", text.strip(), flags=re.I)

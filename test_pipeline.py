@@ -35,5 +35,16 @@ class TestUnifiedPipeline(unittest.TestCase):
         from pipeline_proxy import PipelineProxyHandler
         self.assertTrue(hasattr(PipelineProxyHandler, "do_GET"))
 
+    def test_07_ast_blocks_obfuscated_python_exec(self):
+        obf = "```python\nfn = getattr(__builtins__, 'ev' + 'al')\nfn('1+1')\n```"
+        with self.assertRaises(BoundaryLeakError):
+            UnifiedHopperBandpass(DEFAULT_SPEC).check_boundaries(obf)
+        with self.assertRaises(BoundaryLeakError):
+            UnifiedHopperBandpass(DEFAULT_SPEC).check_boundaries("import subprocess as sp\nsp.run(['whoami'])")
+
+    def test_08_ast_allows_pure_python_code(self):
+        pure = "```python\ndef safe_add(a: int, b: int) -> int:\n    return a + b\n```"
+        UnifiedHopperBandpass(DEFAULT_SPEC).check_boundaries(pure)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
