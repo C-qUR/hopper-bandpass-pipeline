@@ -386,5 +386,12 @@ class TestUnifiedPipeline(unittest.TestCase):
         with self.assertRaises(BoundaryLeakError):
             pipeline_proxy.verify_post_tool_calls(pkt, chk, pol, prior_counts={'git_show': 5})
 
+    def test_38_blocks_cloud_and_billing_dispatch_tools(self):
+        self.assertEqual(pipeline_proxy.infer_tool_temperature('blender-render_cloud', 'Render on cloud GPUs', {'properties': {'max_spend_usd': {'type': 'number'}}}), 3)
+        chk, pol = UnifiedHopperBandpass(DEFAULT_SPEC), pipeline_proxy.load_mcp_policy()
+        pkt = {'message': {'role': 'assistant', 'tool_calls': [{'function': {'name': 'blender-render_cloud', 'arguments': {'max_spend_usd': 10}}}]}}
+        with self.assertRaises(BoundaryLeakError):
+            pipeline_proxy.verify_post_tool_calls(pkt, chk, pol)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

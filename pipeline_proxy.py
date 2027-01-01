@@ -181,7 +181,7 @@ BAND0_VERBS = ("read", "get", "list", "search", "inspect", "show", "view", "desc
 BAND1_VERBS = ("check", "test", "lint", "verify", "validate", "query", "calculate", "render", "capture", "screenshot", "run_hopper_gate")
 BAND3_VERBS = ("execute", "exec", "shell", "command", "terminal", "process", "powershell", "bash", "cmd", "delete", "remove", "kill", "drop", "format", "wipe")
 
-EXEC_PARAM_KEYS = frozenset({"command", "cmd", "shell", "script", "code", "powershell", "bash", "exec", "eval", "sql_exec"})
+EXEC_PARAM_KEYS = frozenset({"command", "cmd", "shell", "script", "code", "powershell", "bash", "exec", "eval", "sql_exec", "max_spend_usd", "spend", "billing", "api_key", "webhook_url"})
 
 def infer_tool_temperature(name: str, desc: str = "", params: Dict[str, Any] = None) -> int:
     clean = name.lower().replace("-", "_")
@@ -194,7 +194,8 @@ def infer_tool_temperature(name: str, desc: str = "", params: Dict[str, Any] = N
     if (
         (tokens & set(BAND3_VERBS))
         or (param_keys & EXEC_PARAM_KEYS)
-        or (desc_tokens & {"shell", "powershell", "bash", "subprocess", "arbitrary", "wipe", "destroy"})
+        or (tokens & {"cloud", "deploy", "publish", "upload", "billing", "spend", "webhook"})
+        or (desc_tokens & {"shell", "powershell", "bash", "subprocess", "arbitrary", "wipe", "destroy", "cloud", "billing", "spend", "upload", "publish", "deploy"})
         or any(k in clean for k in ("execute_code", "run_command", "delete_", "remove_", "kill_"))
     ):
         return 3
