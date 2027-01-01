@@ -336,14 +336,29 @@ def verify_post_tool_calls(parsed: Dict[str, Any], checker: UnifiedHopperBandpas
         return
     if not isinstance(tcalls, list):
         raise BoundaryLeakError("Malformed tool_calls structure")
+    valid_tcalls = []
     for tc in tcalls:
         if not isinstance(tc, dict):
             raise BoundaryLeakError("Invalid tool_call entry")
         fn = tc.get("function") if isinstance(tc.get("function"), dict) else tc
-        name = str(fn.get("name", "")).strip()
+        raw_name = fn.get("name")
+        if raw_name is None or str(raw_name).strip().lower() in ("", "none", "null"):
+            continue
+        name = str(raw_name).strip()
         if not tool_justified(name, policy, override_val=tool_val):
-            raise BoundaryLeakError(f"Blocked unauthorized MCP tool call: {name or 'unknown'}")
+            raise BoundaryLeakError(f"Blocked unauthorized MCP tool call: {name}")
         _check_arg_leaves(fn.get("arguments", {}), checker)
+        valid_tcalls.append(tc)
+    if isinstance(msg, dict) and "tool_calls" in msg:
+        if valid_tcalls:
+            msg["tool_calls"] = valid_tcalls
+        else:
+            msg.pop("tool_calls", None)
+    elif "tool_calls" in parsed:
+        if valid_tcalls:
+            parsed["tool_calls"] = valid_tcalls
+        else:
+            parsed.pop("tool_calls", None)
 
 def filter_request(payload: Dict[str, Any], root_spec: str = DEFAULT_SPEC, tool_val: float = None) -> Tuple[Dict[str, Any], Dict[str, str]]:
     pipe = UnifiedHopperBandpass(root_spec=root_spec)
