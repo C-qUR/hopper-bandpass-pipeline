@@ -370,5 +370,15 @@ class TestUnifiedPipeline(unittest.TestCase):
         self.assertFalse(pipeline_proxy.tool_justified("blender-get_scene_info", {}, override_val=float("nan")))
         self.assertFalse(pipeline_proxy.tool_justified("blender-get_scene_info", {}, override_val=float("inf")))
 
+    def test_36_ignores_null_or_none_tool_call_stubs_and_blocks_unknown(self):
+        chk, pol = UnifiedHopperBandpass(DEFAULT_SPEC), pipeline_proxy.load_mcp_policy()
+        for stub in [None, '', 'None', 'null', '  NONE  ']:
+            pkt = {'message': {'role': 'assistant', 'content': 'Hello', 'tool_calls': [{'function': {'name': stub, 'arguments': {}}}]}}
+            pipeline_proxy.verify_post_tool_calls(pkt, chk, pol)
+            self.assertNotIn('tool_calls', pkt['message'])
+        bad_pkt = {'message': {'role': 'assistant', 'tool_calls': [{'function': {'name': 'execute_arbitrary_shell', 'arguments': {}}}]}}
+        with self.assertRaises(BoundaryLeakError):
+            pipeline_proxy.verify_post_tool_calls(bad_pkt, chk, pol)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
