@@ -380,5 +380,11 @@ class TestUnifiedPipeline(unittest.TestCase):
         with self.assertRaises(BoundaryLeakError):
             pipeline_proxy.verify_post_tool_calls(bad_pkt, chk, pol)
 
+    def test_37_refractory_decay_blocks_post_inference_tool_loop(self):
+        chk, pol = UnifiedHopperBandpass(DEFAULT_SPEC), pipeline_proxy.load_mcp_policy()
+        pkt = {'message': {'role': 'assistant', 'tool_calls': [{'function': {'name': 'git_show', 'arguments': {}}}]}}
+        with self.assertRaises(BoundaryLeakError):
+            pipeline_proxy.verify_post_tool_calls(pkt, chk, pol, prior_counts={'git_show': 5})
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

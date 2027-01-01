@@ -241,6 +241,8 @@ def tool_justified(name: str, policy: Dict[str, Dict[str, Any]], override_val: f
     base_val = float(rule.get("value", 0.0) if override_val is None else override_val)
     if base_val != base_val or base_val in (float("inf"), float("-inf")):
         return False
+    if prior_calls >= 3:
+        return False
     eff_val = base_val / (1.0 + max(0, prior_calls))
     return 0.0 <= eff_val <= 1.0 and 0 <= temp <= int(eff_val * MAX_TOOL_TEMPERATURE)
 
@@ -328,7 +330,7 @@ def _promote_inline_tool_json(parsed: Dict[str, Any]) -> bool:
         return True
     return False
 
-def verify_post_tool_calls(parsed: Dict[str, Any], checker: UnifiedHopperBandpass, policy: Dict[str, Dict[str, Any]], tool_val: float = None) -> None:
+def verify_post_tool_calls(parsed: Dict[str, Any], checker: UnifiedHopperBandpass, policy: Dict[str, Dict[str, Any]], tool_val: float = None, prior_counts: Dict[str, int] = None) -> None:
     _promote_inline_tool_json(parsed)
     msg = parsed.get("message") if isinstance(parsed.get("message"), dict) else {}
     tcalls = msg.get("tool_calls") or parsed.get("tool_calls")
@@ -345,7 +347,7 @@ def verify_post_tool_calls(parsed: Dict[str, Any], checker: UnifiedHopperBandpas
         if raw_name is None or str(raw_name).strip().lower() in ("", "none", "null"):
             continue
         name = str(raw_name).strip()
-        if not tool_justified(name, policy, override_val=tool_val):
+        if not tool_justified(name, policy, override_val=tool_val, prior_calls=(prior_counts or {}).get(name, 0)):
             raise BoundaryLeakError(f"Blocked unauthorized MCP tool call: {name}")
         _check_arg_leaves(fn.get("arguments", {}), checker)
         valid_tcalls.append(tc)
@@ -563,7 +565,8 @@ class PipelineProxyHandler(BaseHTTPRequestHandler):
             reply_text = parsed.get("response") or parsed.get("message", {}).get("content", "")
             post_checker = UnifiedHopperBandpass(root_spec=spec)
             post_checker.check_boundaries(str(reply_text))
-            verify_post_tool_calls(parsed, post_checker, load_mcp_policy(), tool_val=tval)
+            tcounts = _turn_tool_counts(data.get("messages", [])) if isinstance(data.get("messages"), list) else {}
+            verify_post_tool_calls(parsed, post_checker, load_mcp_policy(), tool_val=tval, prior_counts=tcounts)
         except BoundaryLeakError as exc:
             record_verdict("blocked_post", "BLOCKED_POST", self.path, str(exc), hdrs["X-Bandpass-Anchor"])
             self.send_json(422, json.dumps({"error": str(exc), "blocked_post_inference": True}).encode("utf-8"))
